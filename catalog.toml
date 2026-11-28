@@ -19,3 +19,15 @@ icon = "message"
 plugin_api = 32
 description = "Chat using the Ollama API on a remote PC"
 tags = ["ai"]
+
+[[plugin]]
+id = "ktkr3d/user-task-manager"
+name = "User Task Manager"
+version = "0.0.1"
+author = "ktkr3d"
+license = "MIT"
+icon = "clock"
+description = "Manage custom systemd user services and timers (user-task-*)"
+tags = ["systemd", "utility", "scheduler"]
+deprecated = false
+plugin_api = 26

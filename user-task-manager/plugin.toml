@@ -1,0 +1,86 @@
+# User Task Manager
+
+Manage custom systemd user services and timers (`user-task-*`) directly from Noctalia Shell.
+
+| Property | Value |
+| :--- | :--- |
+| **Plugin ID** | `ktkr3d/user-task-manager` |
+| **Version** | `0.1.0` |
+| **Author** | ktkr3d |
+| **License** | MIT |
+| **Plugin API** | `26` |
+| **Tags** | `systemd`, `utility`, `scheduler` |
+
+## Features
+
+- **Systemd User Unit Management**: Monitor and control custom systemd user services and timers matching the configured prefix (default: `user-task-*`).
+- **Clear Enable/Disable State**: Toggle timer and service states using intuitive on/off controls (`ui.toggle`) with real-time visual feedback.
+- **Integrated Log Viewer**: Inspect recent execution logs via `journalctl` and verify timer schedules via `systemd-analyze` directly inside the popup panel.
+- **Toast Notifications**: Receive immediate status feedback on Noctalia's toast overlay when starting, stopping, enabling, or disabling user tasks.
+- **Quick Panel Access**: Toggle the management panel (`480x560`) directly from the top bar widget (`bar.luau`).
+
+## Requirements
+
+- **Noctalia Shell** supporting Plugin API `26` or later.
+- **systemd** user session environment with the following CLI utilities available in `PATH`:
+  - `systemctl`
+  - `journalctl`
+  - `systemd-analyze`
+
+## Installation
+
+### Via Noctalia Plugin Manager
+
+1. Open **Noctalia Settings** -> **Plugins**.
+2. Add the custom repository URL if not already registered:
+   ```text
+   https://github.com/ktkr3d/noctalia-plugins
+   ```
+3. Search for **User Task Manager** (`ktkr3d/user-task-manager`) and click **Install**.
+
+### Manual Installation
+
+Clone the repository and copy the plugin directory into your Noctalia plugins folder:
+
+```bash
+git clone https://github.com/ktkr3d/noctalia-plugins.git
+cp -r noctalia-plugins/user-task-manager ~/.config/noctalia/plugins/
+```
+
+## Usage
+
+### Bar Widget & Panel (`bar.luau` / `panel.luau`)
+
+1. Add the **User Task Manager** widget (`ktkr3d/user-task-manager:widget`) to your Noctalia bar configuration.
+2. **Left-click** the bar widget to toggle the attached popup panel (`ktkr3d/user-task-manager:panel`).
+3. Inside the panel:
+   - Use the **toggle switches** to enable or disable `user-task-*` timers and services.
+   - Trigger manual runs, check next scheduled execution times, or inspect recent `journalctl` output.
+
+### IPC Commands
+
+Toggle the management panel via Noctalia IPC:
+
+```bash
+noctalia msg panel-toggle ktkr3d/user-task-manager:panel
+```
+
+Send a custom toast notification from a `user-task-*` service script:
+
+```bash
+noctalia msg notification-show "User task completed"
+```
+
+## Configuration
+
+Configure the plugin via **Noctalia Settings** -> **Plugins** -> **User Task Manager** or in your Noctalia configuration file:
+
+| Key | Type | Default | Range / Constraints | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `unit_prefix` | `string` | `"user-task-"` | Non-empty string | Prefix filter used to discover and manage systemd user services and timers. |
+| `log_lines` | `int` | `50` | `10` – `500` | Number of recent `journalctl` log lines to fetch and display per unit. |
+
+## Notes
+
+- Only user-level systemd units (`systemctl --user`) matching the configured `unit_prefix` are managed; system-wide units are not modified.
+- Ensure your custom `.service` and `.timer` unit files are placed in `~/.config/systemd/user/` and reloaded with `systemctl --user daemon-reload`.
