@@ -22,7 +22,6 @@
   "list.stop": "停止",
   "list.restart": "再起動",
   "list.timer": "タイマー",
-  "list.control_error": "systemd の操作に失敗しました: {msg}",
   "list.control_start_failed": "systemctl を起動できませんでした",
   "list.manual_only": "手動のみ",
   "list.prev_page": "< 前へ",

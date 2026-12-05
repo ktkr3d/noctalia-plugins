@@ -11,7 +11,6 @@ local state = {
 	logTargetName = "",
 	logText = "",
 	calendarWarning = "",
-	controlError = "",
 	form = {
 		name = "",
 		execStart = "",
@@ -41,12 +40,7 @@ local function refreshTasks()
 end
 
 local function controlTask(name, action, unitType)
-	state.controlError = ""
-	rerender()
-	shared.controlUnit(name, action, unitType, function(ok, message)
-		if not ok then
-			state.controlError = noctalia.tr("list.control_error", { msg = message })
-		end
+	shared.controlUnit(name, action, unitType, function()
 		refreshTasks()
 	end)
 end
@@ -471,9 +465,6 @@ rerender = function()
 		renderHeader(),
 		ui.separator(),
 	}
-	if state.view == "list" and state.controlError ~= "" then
-		table.insert(children, ui.label({ text = state.controlError }))
-	end
 	table.insert(children, body)
 	panel.render(ui.column({ padding = 14, gap = 12 }, children))
 end

@@ -22,7 +22,6 @@
   "list.stop": "Stop",
   "list.restart": "Restart",
   "list.timer": "Timer",
-  "list.control_error": "systemd operation failed: {msg}",
   "list.control_start_failed": "Could not start systemctl",
   "list.manual_only": "Manual only",
   "list.prev_page": "< Prev",
