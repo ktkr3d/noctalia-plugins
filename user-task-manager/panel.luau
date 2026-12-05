@@ -432,7 +432,7 @@ local function renderEditView()
 end
 
 local function renderLogsView()
-	return ui.column({ gap = 8 }, {
+	return ui.column({ flexGrow = 1, gap = 8, align = "stretch" }, {
 		ui.row({}, {
 			ui.spacer(),
 			ui.button({
@@ -445,8 +445,10 @@ local function renderLogsView()
 				end,
 			}),
 		}),
-		ui.label({
-			text = state.logText ~= "" and state.logText or noctalia.tr("logs.empty"),
+		ui.scroll({ flexGrow = 1, align = "stretch" }, {
+			ui.label({
+				text = state.logText ~= "" and state.logText or noctalia.tr("logs.empty"),
+			}),
 		}),
 	})
 end
@@ -466,7 +468,7 @@ rerender = function()
 		ui.separator(),
 	}
 	table.insert(children, body)
-	panel.render(ui.column({ padding = 14, gap = 12 }, children))
+	panel.render(ui.column({ flexGrow = 1, padding = 14, gap = 12, align = "stretch" }, children))
 end
 
 rerender()
