@@ -194,7 +194,7 @@ function M.saveTask(params, cb: (boolean) -> ())
 end
 
 -- 制御操作 (start / stop / restart / enable / disable)
-function M.controlUnit(name: string, action: string, unitType: string, cb: () -> ())
+function M.controlUnit(name: string, action: string, unitType: string, cb: (boolean, string) -> ())
 	local target = M.getPrefix() .. name .. "." .. (unitType or "service")
 	local cmd
 	if action == "enable" then
@@ -204,9 +204,22 @@ function M.controlUnit(name: string, action: string, unitType: string, cb: () ->
 	else
 		cmd = { "systemctl", "--user", action, target }
 	end
-	noctalia.runAsync(cmd, function()
-		if cb then cb() end
+	local accepted = noctalia.runAsync(cmd, function(res)
+		local exitCode = res.exitCode or 1
+		if exitCode ~= 0 or res.timedOut then
+			local message = (res.stderr and res.stderr ~= "" and res.stderr) or res.stdout or ""
+			message = message:gsub("^%s+", ""):gsub("%s+$", "")
+			if message == "" then
+				message = "exit code " .. tostring(exitCode)
+			end
+			cb(false, message)
+			return
+		end
+		cb(true, "")
 	end)
+	if not accepted then
+		cb(false, noctalia.tr("list.control_start_failed"))
+	end
 end
 
 -- 削除処理

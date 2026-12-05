@@ -11,6 +11,7 @@ local state = {
 	logTargetName = "",
 	logText = "",
 	calendarWarning = "",
+	controlError = "",
 	form = {
 		name = "",
 		execStart = "",
@@ -24,6 +25,10 @@ local state = {
 
 local rerender
 
+local function isToggleChecked(value)
+	return value == true or value == "true"
+end
+
 local function refreshTasks()
 	shared.listTasks(function(tasks)
 		state.tasks = tasks
@@ -32,6 +37,17 @@ local function refreshTasks()
 			state.page = maxPage
 		end
 		rerender()
+	end)
+end
+
+local function controlTask(name, action, unitType)
+	state.controlError = ""
+	rerender()
+	shared.controlUnit(name, action, unitType, function(ok, message)
+		if not ok then
+			state.controlError = noctalia.tr("list.control_error", { msg = message })
+		end
+		refreshTasks()
 	end)
 end
 
@@ -137,19 +153,19 @@ local function renderListView()
 			ui.button({
 				text = noctalia.tr("list.start"),
 				onClick = function()
-					shared.controlUnit(task.name, "start", "service", refreshTasks)
+					controlTask(task.name, "start", "service")
 				end,
 			}),
 			ui.button({
 				text = noctalia.tr("list.stop"),
 				onClick = function()
-					shared.controlUnit(task.name, "stop", "service", refreshTasks)
+					controlTask(task.name, "stop", "service")
 				end,
 			}),
 			ui.button({
 				text = noctalia.tr("list.restart"),
 				onClick = function()
-					shared.controlUnit(task.name, "restart", "service", refreshTasks)
+					controlTask(task.name, "restart", "service")
 				end,
 			}),
 			ui.spacer(),
@@ -161,11 +177,11 @@ local function renderListView()
 				ui.toggle({
 					checked = isTimerEnabled,
 					onChange = function(checked)
-						shared.controlUnit(
+						local enabled = isToggleChecked(checked)
+						controlTask(
 							task.name,
-							checked and "enable" or "disable",
-							"timer",
-							refreshTasks
+							enabled and "enable" or "disable",
+							"timer"
 						)
 					end,
 				}),
@@ -387,7 +403,7 @@ local function renderEditView()
 			ui.toggle({
 				checked = state.form.persistent,
 				onChange = function(checked)
-					state.form.persistent = checked
+					state.form.persistent = isToggleChecked(checked)
 					rerender()
 				end,
 			}),
@@ -451,11 +467,15 @@ rerender = function()
 		body = renderLogsView()
 	end
 
-	panel.render(ui.column({ padding = 14, gap = 12 }, {
+	local children = {
 		renderHeader(),
 		ui.separator(),
-		body,
-	}))
+	}
+	if state.view == "list" and state.controlError ~= "" then
+		table.insert(children, ui.label({ text = state.controlError }))
+	end
+	table.insert(children, body)
+	panel.render(ui.column({ padding = 14, gap = 12 }, children))
 end
 
 rerender()
