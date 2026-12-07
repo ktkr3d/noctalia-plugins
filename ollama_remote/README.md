@@ -19,6 +19,7 @@ Add the widget to your bar.
 Open the panel and connect your ollama server by URL.
 Select model.
 Send messages.
+Chat requests set `think` to `false` for models that support this option.
 
 To toggle or open the panel from a terminal or keybinding:
 

@@ -153,7 +153,8 @@ local function send_message(text)
         body = noctalia.json.encode({
             model = settings.model,
             messages = messages,
-            stream = false
+            stream = false,
+            think = false
         })
     }, function(response)
         sending = false
