@@ -1,12 +1,11 @@
 -- panel.luau (Part 1/2)
 local shared = require("./shared.luau")
 
-local PAGE_SIZE = 4
+local SERVICE_TYPES = { "simple", "exec", "forking", "oneshot", "dbus", "notify", "notify-reload", "idle" }
 
 local state = {
 	view = "list", -- "list" | "edit" | "logs"
 	tasks = {},
-	page = 1,
 	isEditingExisting = false,
 	logTargetName = "",
 	logText = "",
@@ -14,6 +13,8 @@ local state = {
 	form = {
 		name = "",
 		execStart = "",
+		workingDirectory = "",
+		serviceType = "simple",
 		triggerType = "calendar",
 		calendarPreset = "daily",
 		customCalendar = "",
@@ -31,10 +32,6 @@ end
 local function refreshTasks()
 	shared.listTasks(function(tasks)
 		state.tasks = tasks
-		local maxPage = math.max(1, math.ceil(#state.tasks / PAGE_SIZE))
-		if state.page > maxPage then
-			state.page = maxPage
-		end
 		rerender()
 	end)
 end
@@ -67,6 +64,8 @@ local function resetForm()
 	state.form = {
 		name = "",
 		execStart = "",
+		workingDirectory = "",
+		serviceType = "simple",
 		triggerType = "calendar",
 		calendarPreset = "daily",
 		customCalendar = "",
@@ -126,20 +125,12 @@ local function renderListView()
 		})
 	end
 
-	local maxPage = math.max(1, math.ceil(total / PAGE_SIZE))
-	if state.page > maxPage then
-		state.page = maxPage
-	end
-	local startIdx = (state.page - 1) * PAGE_SIZE + 1
-	local endIdx = math.min(total, state.page * PAGE_SIZE)
-
 	local items = {}
-	for i = startIdx, endIdx do
-		local task = state.tasks[i]
+	for i, task in ipairs(state.tasks) do
 		local hasTimer = (task.timerEnabled == "enabled" or task.timerEnabled == "disabled")
 		local isTimerEnabled = (task.timerEnabled == "enabled")
 
-		if i > startIdx then
+		if i > 1 then
 			table.insert(items, ui.separator())
 		end
 
@@ -231,47 +222,22 @@ local function renderListView()
 		}))
 	end
 
-	if maxPage > 1 then
-		table.insert(items, ui.separator())
-		table.insert(items, ui.row({ align = "center" }, {
-			ui.button({
-				text = noctalia.tr("list.prev_page"),
-				variant = state.page > 1 and "secondary" or "ghost",
-				onClick = function()
-					if state.page > 1 then
-						state.page = state.page - 1
-						rerender()
-					end
-				end,
-			}),
-			ui.spacer(),
-			ui.label({
-				text = noctalia.tr("list.page_info", {
-					page = tostring(state.page),
-					maxPage = tostring(maxPage),
-					total = tostring(total),
-				}),
-			}),
-			ui.spacer(),
-			ui.button({
-				text = noctalia.tr("list.next_page"),
-				variant = state.page < maxPage and "secondary" or "ghost",
-				onClick = function()
-					if state.page < maxPage then
-						state.page = state.page + 1
-						rerender()
-					end
-				end,
-			}),
-		}))
-	end
-
-	return ui.column({ gap = 6 }, items)
+	return ui.scroll({ flexGrow = 1, align = "stretch" }, {
+		ui.column({ gap = 6, align = "stretch" }, items),
+	})
 end
 
 -- panel.luau (Part 2/2)
 
 local function renderEditView()
+	local serviceTypeIndex = 0
+	for index, serviceType in ipairs(SERVICE_TYPES) do
+		if state.form.serviceType == serviceType then
+			serviceTypeIndex = index - 1
+			break
+		end
+	end
+
 	local formChildren = {
 		ui.label({ text = noctalia.tr("form.name_label") }),
 	}
@@ -295,6 +261,30 @@ local function renderEditView()
 		onChange = function(val)
 			state.form.execStart = val
 		end,
+	}))
+
+	table.insert(formChildren, ui.label({ text = noctalia.tr("form.working_directory_label") }))
+	table.insert(formChildren, ui.input({
+		placeholder = noctalia.tr("form.working_directory_placeholder"),
+		value = state.form.workingDirectory,
+		onChange = function(val)
+			state.form.workingDirectory = val
+		end,
+	}))
+
+	table.insert(formChildren, ui.label({ text = noctalia.tr("form.service_type_label") }))
+	table.insert(formChildren, ui.row({ align = "center" }, {
+		ui.select({
+			options = SERVICE_TYPES,
+			selectedIndex = serviceTypeIndex,
+			flexGrow = 1,
+			onChange = function(index)
+				local selected = SERVICE_TYPES[(tonumber(index) or -1) + 1]
+				if selected then
+					state.form.serviceType = selected
+				end
+			end,
+		}),
 	}))
 
 	table.insert(formChildren, ui.label({ text = noctalia.tr("form.trigger_label") }))
@@ -404,7 +394,7 @@ local function renderEditView()
 		}))
 	end
 
-	table.insert(formChildren, ui.button({
+	local saveButton = ui.button({
 		text = state.calendarWarning ~= "" and noctalia.tr("form.save_ignore_warning") or noctalia.tr("form.save"),
 		variant = state.calendarWarning ~= "" and "secondary" or "primary",
 		onClick = function()
@@ -415,6 +405,8 @@ local function renderEditView()
 			shared.saveTask({
 				name = state.form.name,
 				execStart = state.form.execStart,
+				workingDirectory = state.form.workingDirectory,
+				serviceType = state.form.serviceType,
 				triggerType = state.form.triggerType,
 				calendar = calExpr,
 				bootDelay = state.form.bootDelay,
@@ -426,9 +418,14 @@ local function renderEditView()
 				end
 			end)
 		end,
-	}))
+	})
 
-	return ui.column({ gap = 10 }, formChildren)
+	return ui.column({ flexGrow = 1, gap = 10, align = "stretch" }, {
+		ui.scroll({ flexGrow = 1, gap = 10, align = "stretch" }, {
+			ui.column({ gap = 10, align = "stretch" }, formChildren),
+		}),
+		saveButton,
+	})
 end
 
 local function renderLogsView()

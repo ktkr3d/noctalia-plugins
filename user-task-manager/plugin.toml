@@ -1,6 +1,6 @@
 id = "ktkr3d/user-task-manager"
 name = "User Task Manager"
-version = "0.1.3"
+version = "0.1.4"
 author = "ktkr3d"
 license = "MIT"
 icon = "settings"
@@ -20,7 +20,7 @@ left = "panel-toggle ktkr3d/user-task-manager:panel"
 id = "panel"
 entry = "panel.luau"
 width = 480
-height = 560
+height = 700
 placement = "attached"
 position = "auto"
 

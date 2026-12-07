@@ -91,6 +91,8 @@ function M.getTaskDetail(name: string)
 	local detail = {
 		name = name,
 		execStart = "",
+		workingDirectory = "",
+		serviceType = "simple",
 		triggerType = "manual",
 		calendarPreset = "daily",
 		customCalendar = "",
@@ -103,6 +105,14 @@ function M.getTaskDetail(name: string)
 		local exec = svcContent:match("ExecStart=([^\r\n]+)")
 		if exec then
 			detail.execStart = exec
+		end
+		local workingDirectory = svcContent:match("WorkingDirectory=([^\r\n]+)")
+		if workingDirectory then
+			detail.workingDirectory = workingDirectory
+		end
+		local serviceType = svcContent:match("Type=([^\r\n]+)")
+		if serviceType then
+			detail.serviceType = serviceType
 		end
 	end
 
@@ -148,17 +158,21 @@ function M.saveTask(params, cb: (boolean) -> ())
 	local servicePath = unitDir .. baseName .. ".service"
 	local timerPath = unitDir .. baseName .. ".timer"
 
-	local serviceContent = table.concat({
+	local serviceLines = {
 		"[Unit]",
 		"Description=Noctalia User Task: " .. cleanName,
 		"",
 		"[Service]",
-		"Type=oneshot",
-		"ExecStart=" .. params.execStart,
-		"",
-		"[Install]",
-		"WantedBy=default.target",
-	}, "\n") .. "\n"
+		"Type=" .. (params.serviceType or "simple"),
+	}
+	if params.workingDirectory and params.workingDirectory ~= "" then
+		table.insert(serviceLines, "WorkingDirectory=" .. params.workingDirectory)
+	end
+	table.insert(serviceLines, "ExecStart=" .. params.execStart)
+	table.insert(serviceLines, "")
+	table.insert(serviceLines, "[Install]")
+	table.insert(serviceLines, "WantedBy=default.target")
+	local serviceContent = table.concat(serviceLines, "\n") .. "\n"
 
 	noctalia.writeFile(servicePath, serviceContent)
 

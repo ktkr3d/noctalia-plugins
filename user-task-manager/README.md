@@ -12,7 +12,9 @@ A Noctalia plugin to manage user tasks and scheduled timers from your bar, panel
 
 - **Interactive Task & Timer Toggle**: Enable or disable tasks and timers directly using a clear on/off toggle switch (`ui.toggle`).
 - **Toast Notifications**: Sends instant status updates to Noctalia's toast notification overlay when tasks or timers are triggered or toggled.
-- **Panel & Bar Integration**: View task status at a glance in the bar widget and manage your task list in the popup panel.
+- **Panel & Bar Integration**: View task status at a glance in the bar widget and manage your task list in the scrollable popup panel.
+- **Working Directory**: Optionally set a task's `WorkingDirectory` in its systemd service.
+- **Service Type**: Choose the systemd service `Type` when creating or editing a task (defaults to `simple`).
 - **IPC Control**: Trigger, toggle, or inspect tasks from scripts and keybinds via `noctalia msg`.
 
 ## Requirements

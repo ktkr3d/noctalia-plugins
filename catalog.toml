@@ -23,7 +23,7 @@ tags = ["ai"]
 [[plugin]]
 id = "ktkr3d/user-task-manager"
 name = "User Task Manager"
-version = "0.1.3"
+version = "0.1.4"
 author = "ktkr3d"
 license = "MIT"
 icon = "clock"
