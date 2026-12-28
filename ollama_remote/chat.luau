@@ -14,6 +14,7 @@ local draft_message = ""
 local status = "待機中"
 local loading_models = false
 local sending = false
+local streaming_response
 local message_input_key = 0
 local render
 
@@ -143,48 +144,75 @@ local function send_message(text)
     draft_message = ""
     message_input_key += 1
     sending = true
+    streaming_response = ""
     status = "応答を生成中..."
     render()
 
-    local accepted = noctalia.http({
+    local request_body = noctalia.json.encode({
+        model = settings.model,
+        messages = messages,
+        stream = true,
+        think = false
+    })
+    local active = true
+    local stream_error
+    local received_done = false
+    local stream = noctalia.httpStream({
         method = "POST",
         url = base_url() .. "/api/chat",
-        headers = { "Content-Type: application/json", "Accept: application/json" },
-        body = noctalia.json.encode({
-            model = settings.model,
-            messages = messages,
-            stream = false,
-            think = false
-        })
+        headers = { "Content-Type: application/json", "Accept: application/x-ndjson" },
+        body = request_body
     }, function(response)
+        if not active then
+            return
+        end
+
+        local ok, data = pcall(noctalia.json.decode, response)
+        if not ok or type(data) ~= "table" then
+            stream_error = "チャット応答を解析できません"
+            return
+        end
+        if data.error ~= nil then
+            stream_error = tostring(data.error)
+            return
+        end
+
+        if type(data.message) == "table" and type(data.message.content) == "string" then
+            streaming_response ..= data.message.content
+            render()
+        end
+        if data.done == true then
+            received_done = true
+        end
+    end, function(result)
+        if not active then
+            return
+        end
+        active = false
         sending = false
-        if not response.ok then
-            status = "チャットに失敗しました (HTTP " .. tostring(response.status) .. ")"
-            render()
-            return
-        end
-
-        local ok, data = pcall(noctalia.json.decode, response.body)
-        if not ok or type(data) ~= "table"
-            or type(data.message) ~= "table"
-            or type(data.message.content) ~= "string" then
-            status = "チャット応答を解析できません"
-            render()
-            return
-        end
-        if data.message.content:match("^%s*$") then
+        local status_code = tonumber(result and result.status) or 0
+        if status_code ~= 0 and (status_code < 200 or status_code >= 300) then
+            status = "チャットに失敗しました (HTTP " .. tostring(status_code) .. ")"
+        elseif not result or not result.ok or status_code == 0 then
+            status = "チャットの接続に失敗しました"
+        elseif stream_error then
+            status = "チャットに失敗しました: " .. stream_error
+        elseif not received_done then
+            status = "チャット応答が途中で終了しました"
+        elseif streaming_response:match("^%s*$") then
             status = "Ollamaから空の応答が返されました"
-            render()
-            return
+        else
+            table.insert(messages, { role = "assistant", content = streaming_response })
+            status = "完了"
         end
-
-        table.insert(messages, { role = "assistant", content = data.message.content })
-        status = "完了"
+        streaming_response = nil
         render()
     end)
 
-    if not accepted then
+    if not stream then
+        active = false
         sending = false
+        streaming_response = nil
         status = "チャットのリクエストを開始できませんでした"
         render()
     end
@@ -208,6 +236,12 @@ render = function()
                 fontWeight = "medium"
             }),
             ui.label({ text = message.content })
+        }))
+    end
+    if streaming_response ~= nil then
+        table.insert(conversation, ui.column({ gap = 4 }, {
+            ui.label({ text = "Ollama", color = "secondary", fontWeight = "medium" }),
+            ui.label({ text = streaming_response == "" and "..." or streaming_response })
         }))
     end
     if #conversation == 0 then
