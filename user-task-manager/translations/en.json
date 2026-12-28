@@ -28,7 +28,7 @@
   "form.name_label": "Task Name (alphanumeric & hyphens)",
   "form.name_placeholder": "e.g. backup-docs",
   "form.exec_label": "Command (ExecStart)",
-  "form.exec_placeholder": "e.g. /usr/bin/rsync -av ~/docs ~/backup",
+  "form.exec_placeholder": "e.g. /usr/bin/rsync -av %h/docs %h/backup",
   "form.working_directory_label": "Working Directory (optional)",
   "form.working_directory_placeholder": "e.g. /home/user/projects",
   "form.service_type_label": "Unit Type",

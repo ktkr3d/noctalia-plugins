@@ -28,7 +28,7 @@
   "form.name_label": "タスク名 (英数字・ハイフン)",
   "form.name_placeholder": "例: backup-docs",
   "form.exec_label": "実行コマンド (ExecStart)",
-  "form.exec_placeholder": "例: /usr/bin/rsync -av ~/docs ~/backup",
+  "form.exec_placeholder": "例: /usr/bin/rsync -av %h/docs %h/backup",
   "form.working_directory_label": "作業ディレクトリ (任意)",
   "form.working_directory_placeholder": "例: /home/user/projects",
   "form.service_type_label": "ユニットのType",
