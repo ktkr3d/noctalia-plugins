@@ -1,6 +1,6 @@
 id = "ktkr3d/jellyfin-browser"
 name = "Jellyfin Browser"
-version = "0.0.4"
+version = "0.1.5"
 plugin_api = 32
 author = "ktkr3d"
 license = "MIT"

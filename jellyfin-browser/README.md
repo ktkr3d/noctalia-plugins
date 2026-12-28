@@ -13,6 +13,8 @@ This plugin allows you to browse the Jellyfin server library and play media.
 
 Install `mpv` and `socat`.
 
+For Noctalia Control Center (MPRIS) integration, `python3` with PyGObject (`gi.repository.Gio` / `GLib`) is used when available. Playback still works without it.
+
 ## Usage
 
 Add the widget to your bar
@@ -30,8 +32,16 @@ sequentially in mpv, or **Shuffle** to play them in a shuffled order. These
 actions include all matching items in the current folder, including items on
 pages that have not been loaded in the browser.
 
-Playback reuses a single mpv process. Use the panel's **Pause/Resume**, **Stop**,
-and **Next** controls to control the current playback.
+Playback reuses a single mpv process. While active, the player bar pinned at the
+top of the panel shows the current title, metadata, playback time, playlist
+position, and controls for **Previous**, **Back 10s**, **Play/Pause**, **Stop**,
+**Forward 10s**, **Next**, **Repeat** (Off / Playlist / Track), and **Mute**.
+
+When `python3` with PyGObject is available, the bundled `mpris_bridge.py` helper
+publishes playback state, track metadata, and artwork to D-Bus as
+`org.mpris.MediaPlayer2.jellyfin_browser` so Noctalia's Control Center reflects
+and can control the active Jellyfin playback. Stream URLs have API keys stripped
+before being exposed over MPRIS.
 
 ## Settings
 
