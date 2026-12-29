@@ -47,10 +47,18 @@ local mpvPlaylistPos = -1
 local mpvPlaylistCount = 0
 local mpvTimePos = 0
 local mpvDuration = 0
+local mpvVolume = 100
 local mpvMuted = false
 local mpvLoopMode = "none"
 local mpvPollPending = false
 local mpvControlGeneration = 0
+local mpvVolumeSending = false
+local mpvVolumeQueued = nil
+local mpvVolumeGeneration = 0
+local sessionDirSecured = false
+local statusRequestPath = nil
+local statusRequestSecured = false
+local lastRenderedPlayerKey = ""
 
 local panelOpen = false
 local mediaMetadataById = {}
@@ -66,6 +74,7 @@ local render
 local writeMediaMetadata
 local refreshMpvStatus
 local startMprisBridge
+local sendVolumeToMpv
 
 local function urlDecode(value)
     if type(value) ~= "string" then
@@ -116,11 +125,12 @@ local function formatMediaSubtitle(meta)
     return table.concat(parts, " · ")
 end
 
-local function syncCurrentTrackDisplay()
+local function syncCurrentTrackDisplay(mediaTitle)
     local meta = mpvCurrentItemId and mediaMetadataById[mpvCurrentItemId] or nil
+    local nextTitle = ""
     if type(meta) == "table" then
         if type(meta.title) == "string" and meta.title ~= "" then
-            mpvCurrentTitle = meta.title
+            nextTitle = meta.title
         end
         mpvCurrentSubtitle = formatMediaSubtitle(meta)
         if type(meta.artPath) == "string" and meta.artPath ~= "" and noctalia.fileExists(meta.artPath) then
@@ -132,6 +142,10 @@ local function syncCurrentTrackDisplay()
         mpvCurrentSubtitle = ""
         mpvCurrentArtPath = nil
     end
+    if nextTitle == "" and type(mediaTitle) == "string" and mediaTitle ~= "" and not mediaTitle:find("api_key=") then
+        nextTitle = mediaTitle
+    end
+    mpvCurrentTitle = nextTitle
 end
 
 local function buildItemMetadata(item, existing)
@@ -392,6 +406,9 @@ render = function()
             }),
         }))
 
+        local displayVolume = math.floor(math.max(0, math.min(100, tonumber(mpvVolume) or 100)) + 0.5)
+        local volumeLabel = tostring(math.floor(math.max(0, tonumber(mpvVolume) or 0) + 0.5)) .. "%"
+
         playerCard = ui.column({
             fill = "surface_variant",
             radius = 8,
@@ -450,12 +467,32 @@ render = function()
                     enabled = canControl,
                     onClick = "onCycleLoop",
                 }),
+            }),
+            ui.row({ gap = 8, align = "center" }, {
                 ui.button({
-                    glyph = mpvMuted and "volume-off" or "volume",
+                    glyph = (mpvMuted or displayVolume == 0) and "volume-off" or "volume",
                     variant = mpvMuted and "primary" or "ghost",
                     tooltip = mpvMuted and "Unmute" or "Mute",
                     enabled = canControl,
                     onClick = "onToggleMute",
+                }),
+                ui.slider({
+                    key = "mpv-volume",
+                    min = 0,
+                    max = 100,
+                    step = 1,
+                    value = displayVolume,
+                    controlSize = "sm",
+                    flexGrow = 1,
+                    enabled = canControl,
+                    onChange = "onVolumeChanged",
+                    onDragEnd = "onVolumeDragEnd",
+                }),
+                ui.label({
+                    text = volumeLabel,
+                    fontSize = 12,
+                    color = "on_surface_variant",
+                    width = 36,
                 }),
             }),
         })
@@ -683,6 +720,12 @@ local function prepareMpvIpc(callback)
     end
     mpvSocketPath = sessionDataDir .. "/mpv.sock"
     mediaMetaPath = sessionDataDir .. "/media-meta.json"
+    statusRequestPath = sessionDataDir .. "/mpv-status.json"
+
+    if sessionDirSecured then
+        callback(true, nil)
+        return
+    end
 
     if not noctalia.commandExists("chmod") then
         callback(false, "Cannot secure the mpv control socket because chmod is unavailable.")
@@ -693,6 +736,7 @@ local function prepareMpvIpc(callback)
             callback(false, "Could not secure the mpv control socket directory.")
             return
         end
+        sessionDirSecured = true
         callback(true, nil)
     end)
     if not accepted then
@@ -839,53 +883,146 @@ local MPV_STATUS_PROPERTIES = {
     "playlist-count",
     "time-pos",
     "duration",
+    "volume",
     "mute",
     "loop-file",
     "loop-playlist",
 }
 
+local function buildPlayerStateKey()
+    return table.concat({
+        tostring(mpvPlayerAvailable),
+        mpvPlaybackState,
+        tostring(mpvPaused),
+        tostring(mpvCurrentItemId or ""),
+        mpvCurrentTitle,
+        mpvCurrentSubtitle,
+        tostring(mpvCurrentArtPath or ""),
+        tostring(mpvPlaylistPos),
+        tostring(mpvPlaylistCount),
+        tostring(math.floor(mpvTimePos)),
+        tostring(math.floor(mpvDuration)),
+        tostring(math.floor((tonumber(mpvVolume) or 0) + 0.5)),
+        tostring(mpvMuted),
+        mpvLoopMode,
+    }, "|")
+end
+
+local function handleMpvStatusOutput(stdout)
+    local values = {}
+    for line in stdout:gmatch("[^\r\n]+") do
+        local parsed = noctalia.json.decode(line)
+        if type(parsed) == "table" and type(parsed.request_id) == "number" then
+            local propName = MPV_STATUS_PROPERTIES[parsed.request_id]
+            if propName and parsed.error == "success" then
+                values[propName] = parsed.data
+            end
+        end
+    end
+
+    local idleActive = values["idle-active"] == true
+    local pathValue = type(values["path"]) == "string" and values["path"] or ""
+    local paused = values["pause"] == true
+    local mediaTitle = type(values["media-title"]) == "string" and values["media-title"] or ""
+    local playlistPos = tonumber(values["playlist-pos"])
+    local playlistCount = tonumber(values["playlist-count"])
+    local timePos = tonumber(values["time-pos"])
+    local duration = tonumber(values["duration"])
+    local volume = tonumber(values["volume"])
+    local muted = values["mute"] == true
+    local loopFile = values["loop-file"]
+    local loopPlaylist = values["loop-playlist"]
+
+    local nextLoopMode = "none"
+    if loopFile == "inf" or loopFile == "yes" or loopFile == "force" or loopFile == true then
+        nextLoopMode = "track"
+    elseif loopPlaylist == "inf" or loopPlaylist == "yes" or loopPlaylist == "force" or loopPlaylist == true then
+        nextLoopMode = "playlist"
+    end
+
+    local itemId = (not idleActive and pathValue ~= "") and extractItemIdFromPath(pathValue) or nil
+    local nextState = (idleActive or pathValue == "") and "stopped" or (paused and "paused" or "playing")
+
+    local wasAvailable = mpvPlayerAvailable
+    mpvPlayerAvailable = true
+    mpvPlaybackState = nextState
+    mpvPaused = paused
+    mpvCurrentItemId = itemId
+    if not wasAvailable then
+        startMprisBridge()
+    end
+    if nextState == "stopped" then
+        mpvCurrentTitle = ""
+        mpvCurrentSubtitle = ""
+        mpvCurrentArtPath = nil
+    else
+        syncCurrentTrackDisplay(mediaTitle)
+    end
+    mpvPlaylistPos = playlistPos ~= nil and math.floor(playlistPos) or -1
+    mpvPlaylistCount = playlistCount ~= nil and math.floor(playlistCount) or 0
+    mpvTimePos = timePos or 0
+    mpvDuration = duration or 0
+    if volume ~= nil and not mpvVolumeSending and mpvVolumeQueued == nil then
+        mpvVolume = volume
+    end
+    mpvMuted = muted
+    mpvLoopMode = nextLoopMode
+
+    local nextKey = buildPlayerStateKey()
+    if nextKey ~= lastRenderedPlayerKey then
+        lastRenderedPlayerKey = nextKey
+        render()
+    end
+end
+
 refreshMpvStatus = function()
     if mpvPollPending or mpvStarting or mpvControlPending then
         return
     end
-    if not mpvSocketPath or not noctalia.fileExists(mpvSocketPath) then
-        if mpvPlayerAvailable then
-            mpvPlayerAvailable = false
-            mpvPaused = false
-            mpvPlaybackState = "stopped"
-            mpvCurrentItemId = nil
-            mpvCurrentTitle = ""
-            mpvCurrentSubtitle = ""
-            mpvCurrentArtPath = nil
-            mpvPlaylistPos = -1
-            mpvPlaylistCount = 0
-            mpvTimePos = 0
-            mpvDuration = 0
-            render()
-        end
+    if not mpvSocketPath then
         return
     end
     if not noctalia.commandExists("socat") then
         return
     end
 
-    local lines = {}
-    for index, prop in ipairs(MPV_STATUS_PROPERTIES) do
-        local encoded = noctalia.json.encode({
-            command = { "get_property", prop },
-            request_id = index,
-        })
-        if encoded then
-            table.insert(lines, encoded)
-        end
-    end
-    if #lines == 0 then
-        return
-    end
-
     mpvPollPending = true
     local generation = mpvControlGeneration
-    local payload = table.concat(lines, "\n") .. "\n"
+
+    local function runQuery()
+        local script = 'socat -t 0.1 -T 0.5 - "UNIX-CONNECT:$2" < "$1" 2>/dev/null'
+        local accepted = noctalia.runAsync({
+            "sh",
+            "-c",
+            script,
+            "jellyfin-browser",
+            statusRequestPath,
+            mpvSocketPath,
+        }, function(result)
+            mpvPollPending = false
+            if generation ~= mpvControlGeneration or mpvStarting or mpvControlPending then
+                return
+            end
+            if result.exitCode ~= 0 or result.timedOut then
+                if mpvPlayerAvailable then
+                    mpvPlayerAvailable = false
+                    mpvPaused = false
+                    mpvPlaybackState = "stopped"
+                    lastRenderedPlayerKey = buildPlayerStateKey()
+                    render()
+                end
+                return
+            end
+
+            local stdout = result.stdout or ""
+            if stdout ~= "" then
+                handleMpvStatusOutput(stdout)
+            end
+        end)
+        if not accepted then
+            mpvPollPending = false
+        end
+    end
 
     prepareMpvIpc(function(ready)
         if not ready then
@@ -893,120 +1030,41 @@ refreshMpvStatus = function()
             return
         end
 
-        mpvCommandGeneration += 1
-        local requestPath = sessionDataDir .. "/mpv-status-" .. tostring(mpvCommandGeneration) .. ".json"
-        local written = noctalia.writeFile(requestPath, payload)
+        if statusRequestSecured and noctalia.fileExists(statusRequestPath) then
+            runQuery()
+            return
+        end
+
+        local lines = {}
+        for index, prop in ipairs(MPV_STATUS_PROPERTIES) do
+            local encoded = noctalia.json.encode({
+                command = { "get_property", prop },
+                request_id = index,
+            })
+            if encoded then
+                table.insert(lines, encoded)
+            end
+        end
+        if #lines == 0 then
+            mpvPollPending = false
+            return
+        end
+
+        local written = noctalia.writeFile(statusRequestPath, table.concat(lines, "\n") .. "\n")
         if not written then
             mpvPollPending = false
             return
         end
 
-        local chmodAccepted = noctalia.runAsync({ "chmod", "600", requestPath }, function(permissionResult)
+        local chmodAccepted = noctalia.runAsync({ "chmod", "600", statusRequestPath }, function(permissionResult)
             if permissionResult.exitCode ~= 0 or permissionResult.timedOut then
-                removeMpvCommandFile(requestPath)
                 mpvPollPending = false
                 return
             end
-
-            local script = 'socat -t 0.1 -T 0.3 - "UNIX-CONNECT:$2" < "$1" 2>/dev/null'
-            local accepted = noctalia.runAsync({
-                "sh",
-                "-c",
-                script,
-                "jellyfin-browser",
-                requestPath,
-                mpvSocketPath,
-            }, function(result)
-                removeMpvCommandFile(requestPath)
-                mpvPollPending = false
-                if generation ~= mpvControlGeneration or mpvStarting or mpvControlPending then
-                    return
-                end
-                if result.exitCode ~= 0 or result.timedOut then
-                    if mpvPlayerAvailable then
-                        mpvPlayerAvailable = false
-                        mpvPaused = false
-                        mpvPlaybackState = "stopped"
-                        render()
-                    end
-                    return
-                end
-
-                local stdout = result.stdout or ""
-                if stdout == "" then
-                    return
-                end
-
-                local values = {}
-                for line in stdout:gmatch("[^\r\n]+") do
-                    local parsed = noctalia.json.decode(line)
-                    if type(parsed) == "table" and type(parsed.request_id) == "number" then
-                        local propName = MPV_STATUS_PROPERTIES[parsed.request_id]
-                        if propName and parsed.error == "success" then
-                            values[propName] = parsed.data
-                        end
-                    end
-                end
-
-                local idleActive = values["idle-active"] == true
-                local pathValue = type(values["path"]) == "string" and values["path"] or ""
-                local paused = values["pause"] == true
-                local mediaTitle = type(values["media-title"]) == "string" and values["media-title"] or ""
-                local playlistPos = tonumber(values["playlist-pos"])
-                local playlistCount = tonumber(values["playlist-count"])
-                local timePos = tonumber(values["time-pos"])
-                local duration = tonumber(values["duration"])
-                local muted = values["mute"] == true
-                local loopFile = values["loop-file"]
-                local loopPlaylist = values["loop-playlist"]
-
-                local nextLoopMode = "none"
-                if loopFile == "inf" or loopFile == "yes" or loopFile == "force" or loopFile == true then
-                    nextLoopMode = "track"
-                elseif loopPlaylist == "inf" or loopPlaylist == "yes" or loopPlaylist == "force" or loopPlaylist == true then
-                    nextLoopMode = "playlist"
-                end
-
-                local itemId = (not idleActive and pathValue ~= "") and extractItemIdFromPath(pathValue) or nil
-                local nextState = (idleActive or pathValue == "") and "stopped" or (paused and "paused" or "playing")
-
-                mpvPlayerAvailable = true
-                mpvPlaybackState = nextState
-                mpvPaused = paused
-                mpvCurrentItemId = itemId
-                if nextState == "stopped" then
-                    mpvCurrentTitle = ""
-                    mpvCurrentSubtitle = ""
-                    mpvCurrentArtPath = nil
-                else
-                    syncCurrentTrackDisplay()
-                    if mpvCurrentTitle == "" and mediaTitle ~= "" and not mediaTitle:find("api_key=") then
-                        mpvCurrentTitle = mediaTitle
-                    end
-                end
-                if playlistPos ~= nil then
-                    mpvPlaylistPos = math.floor(playlistPos)
-                else
-                    mpvPlaylistPos = -1
-                end
-                if playlistCount ~= nil then
-                    mpvPlaylistCount = math.floor(playlistCount)
-                else
-                    mpvPlaylistCount = 0
-                end
-                mpvTimePos = timePos or 0
-                mpvDuration = duration or 0
-                mpvMuted = muted
-                mpvLoopMode = nextLoopMode
-                render()
-            end)
-            if not accepted then
-                removeMpvCommandFile(requestPath)
-                mpvPollPending = false
-            end
+            statusRequestSecured = true
+            runQuery()
         end)
         if not chmodAccepted then
-            removeMpvCommandFile(requestPath)
             mpvPollPending = false
         end
     end)
@@ -1153,6 +1211,7 @@ local function playMpvCommand(command, onSuccess, onFailure)
                 mpvPaused = false
                 mpvPlaybackState = "playing"
                 mpvControlGeneration += 1
+                lastRenderedPlayerKey = buildPlayerStateKey()
                 startMprisBridge()
                 onSuccess()
                 render()
@@ -1824,6 +1883,70 @@ function onToggleMute()
     end)
 end
 
+sendVolumeToMpv = function(volume, unmute)
+    if not mpvSocketPath or not noctalia.commandExists("socat") then
+        return
+    end
+    local clamped = math.max(0, math.min(100, math.floor((tonumber(volume) or 0) + 0.5)))
+    if mpvVolumeSending then
+        mpvVolumeQueued = { volume = clamped, unmute = unmute }
+        return
+    end
+
+    mpvVolumeSending = true
+    mpvVolumeGeneration += 1
+    mpvControlGeneration += 1
+    local commands = {
+        noctalia.json.encode({ command = { "set_property", "volume", clamped } }),
+    }
+    if unmute and clamped > 0 then
+        table.insert(commands, noctalia.json.encode({ command = { "set_property", "mute", false } }))
+    end
+    local payload = table.concat(commands, "\n") .. "\n"
+    local script = 'printf "%s" "$1" | socat -t 0.1 -T 0.5 - "UNIX-CONNECT:$2" >/dev/null 2>&1'
+    local accepted = noctalia.runAsync({
+        "sh",
+        "-c",
+        script,
+        "jellyfin-browser",
+        payload,
+        mpvSocketPath,
+    }, function(result)
+        mpvVolumeSending = false
+        mpvControlGeneration += 1
+        if result.exitCode ~= 0 or result.timedOut then
+            mpvVolumeQueued = nil
+            return
+        end
+        if mpvVolumeQueued ~= nil then
+            local queued = mpvVolumeQueued
+            mpvVolumeQueued = nil
+            sendVolumeToMpv(queued.volume, queued.unmute)
+        end
+    end)
+    if not accepted then
+        mpvVolumeSending = false
+        mpvVolumeQueued = nil
+    end
+end
+
+function onVolumeChanged(value)
+    local nextVolume = math.max(0, math.min(100, math.floor((tonumber(value) or 0) + 0.5)))
+    local shouldUnmute = mpvMuted and nextVolume > 0
+    mpvVolume = nextVolume
+    if shouldUnmute then
+        mpvMuted = false
+    end
+    lastRenderedPlayerKey = buildPlayerStateKey()
+    render()
+    sendVolumeToMpv(nextVolume, shouldUnmute)
+end
+
+function onVolumeDragEnd()
+    local targetVolume = math.max(0, math.min(100, math.floor((tonumber(mpvVolume) or 0) + 0.5)))
+    sendVolumeToMpv(targetVolume, mpvMuted and targetVolume > 0)
+end
+
 function onCycleLoop()
     local nextMode = mpvLoopMode == "none" and "playlist"
         or (mpvLoopMode == "playlist" and "track" or "none")
@@ -1870,7 +1993,10 @@ end
 
 function onOpen()
     panelOpen = true
-    noctalia.setUpdateInterval(1000)
+    lastRenderedPlayerKey = ""
+    if type(panel.setWantsSecondTicks) == "function" then
+        panel.setWantsSecondTicks(true)
+    end
     if not sessionRestoreAttempted then
         sessionRestoreAttempted = true
         restoreSession()
@@ -1879,8 +2005,9 @@ function onOpen()
     if not pathError then
         mpvSocketPath = sessionDataDir .. "/mpv.sock"
         mediaMetaPath = sessionDataDir .. "/media-meta.json"
+        statusRequestPath = sessionDataDir .. "/mpv-status.json"
+        refreshMpvStatus()
         if noctalia.fileExists(mpvSocketPath) then
-            refreshMpvStatus()
             startMprisBridge()
         end
     end
@@ -1893,14 +2020,24 @@ end
 
 function onClose()
     panelOpen = false
-    noctalia.setUpdateInterval(5000)
+    if type(panel.setWantsSecondTicks) == "function" then
+        panel.setWantsSecondTicks(false)
+    end
 end
 
 function update()
     if not panelOpen then
         return
     end
-    if mpvSocketPath and noctalia.fileExists(mpvSocketPath) then
+    if not mpvSocketPath then
+        local _, pathError = getSessionPath()
+        if not pathError then
+            mpvSocketPath = sessionDataDir .. "/mpv.sock"
+            mediaMetaPath = sessionDataDir .. "/media-meta.json"
+            statusRequestPath = sessionDataDir .. "/mpv-status.json"
+        end
+    end
+    if mpvSocketPath then
         refreshMpvStatus()
     end
 end

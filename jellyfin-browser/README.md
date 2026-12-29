@@ -35,7 +35,13 @@ pages that have not been loaded in the browser.
 Playback reuses a single mpv process. While active, the player bar pinned at the
 top of the panel shows the current title, metadata, playback time, playlist
 position, and controls for **Previous**, **Back 10s**, **Play/Pause**, **Stop**,
-**Forward 10s**, **Next**, **Repeat** (Off / Playlist / Track), and **Mute**.
+**Forward 10s**, **Next**, **Repeat** (Off / Playlist / Track), **Mute**, and a
+**Volume** slider. While the panel is open, playback time, track title, and
+state refresh every second.
+
+Scroll up or down over the bar widget with the mouse wheel to adjust the mpv
+volume in 5% steps. Scrolling up while muted automatically unmutes when the
+volume increases above 0%.
 
 When `python3` with PyGObject is available, the bundled `mpris_bridge.py` helper
 publishes playback state, track metadata, and artwork to D-Bus as
